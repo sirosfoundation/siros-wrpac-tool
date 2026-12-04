@@ -47,6 +47,15 @@ register is derived from it. `apply` reconciles the two. A future management UI
 only ever writes YAML and commits — it never touches the store. See
 [`examples/`](examples/) for a commented spec.
 
+**Templates carry the policy for a category of verifiers.** A file in
+`templates/` lists what members may request (credentials and claim paths), why,
+and the entitlements; a client spec takes it with `template: <name>` and may
+not set those fields itself. Each member gets its own WRPRC minted from the
+template, since the WRPRC's `sub` must be the member's own identifier. Editing a
+template re-issues all its members and revokes their previous certificates.
+Members that request credentials also get `verifier_info.json`, the ETSI
+TS 119 472-2 registrar dataset to send beside the WRPRC.
+
 **Clients keep their own keys.** Each spec names a CSR; the deployment certifies
 the public key and never holds the private half, so neither the repository nor
 the deployment stores a client secret. The CSR's self-signature is checked on
