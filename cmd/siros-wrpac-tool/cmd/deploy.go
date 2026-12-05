@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -504,19 +505,7 @@ func publish(s *store.Store) error {
 
 	// The public register is the Annex II "publicly available online, in a form
 	// suitable for automated processing" view. Private material stays out of it.
-	pub := make([]map[string]any, 0, len(s.Register.Entries))
-	for _, e := range s.Register.Entries {
-		pub = append(pub, map[string]any{
-			"serial":       e.Serial,
-			"identifier":   e.Identifier,
-			"name":         e.Name,
-			"entitlements": e.Entitlements,
-			"issued_at":    e.IssuedAt,
-			"not_after":    e.NotAfter,
-			"revoked":      e.Revoked,
-		})
-	}
-	raw, err := json.MarshalIndent(map[string]any{"wallet_relying_parties": pub}, "", "  ")
+	raw, err := json.MarshalIndent(map[string]any{"wallet_relying_parties": publicEntries(s.Register.Entries)}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("publish: marshal register: %w", err)
 	}
@@ -637,4 +626,54 @@ func init() {
 	addDirFlag(listCmd)
 
 	rootCmd.AddCommand(initCmd, issueCmd, revokeCmd, publishCmd, listCmd)
+}
+
+// publicEntry is one wallet-relying party in the public register. ClientID
+// names the party's pages and files on the registrar's site
+// (<base_url>/clients/<client_id>/); Superseded tells a re-issued party's
+// earlier certificates from its current one.
+type publicEntry struct {
+	Serial           string     `json:"serial"`
+	ClientID         string     `json:"client_id,omitempty"`
+	Identifier       string     `json:"identifier"`
+	Name             string     `json:"name"`
+	Entitlements     []string   `json:"entitlements"`
+	IssuedAt         time.Time  `json:"issued_at"`
+	NotAfter         time.Time  `json:"not_after"`
+	Superseded       bool       `json:"superseded"`
+	Revoked          bool       `json:"revoked"`
+	RevokedAt        *time.Time `json:"revoked_at,omitempty"`
+	RevocationReason *int       `json:"revocation_reason,omitempty"`
+}
+
+// publicEntries is the register's public view, ordered by issuance time and
+// then serial so that re-publishing an unchanged register writes the same file.
+func publicEntries(entries map[string]*store.Entry) []publicEntry {
+	pub := make([]publicEntry, 0, len(entries))
+	for _, e := range entries {
+		p := publicEntry{
+			Serial:       e.Serial,
+			ClientID:     e.ClientID,
+			Identifier:   e.Identifier,
+			Name:         e.Name,
+			Entitlements: e.Entitlements,
+			IssuedAt:     e.IssuedAt,
+			NotAfter:     e.NotAfter,
+			Superseded:   e.Superseded,
+			Revoked:      e.Revoked,
+		}
+		if e.Revoked {
+			p.RevokedAt = e.RevokedAt
+			reason := e.RevocationReason
+			p.RevocationReason = &reason
+		}
+		pub = append(pub, p)
+	}
+	sort.Slice(pub, func(i, j int) bool {
+		if !pub[i].IssuedAt.Equal(pub[j].IssuedAt) {
+			return pub[i].IssuedAt.Before(pub[j].IssuedAt)
+		}
+		return pub[i].Serial < pub[j].Serial
+	})
+	return pub
 }
