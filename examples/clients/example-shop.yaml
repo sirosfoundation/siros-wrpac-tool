@@ -11,7 +11,12 @@ country: SE
 support_uri: https://shop.example.org/support
 
 csr: example-shop.csr
-template: age-check
+
+# The service's own names, checked against its x509_san_dns client identifier.
+# They select the template (templates/age-check.yaml matches dns:*.shops.example);
+# naming it with `template: age-check` works too, as long as it matches.
+sans:
+  dns: [corner.shops.example]
 
 # Overrides the template's default.
 privacy_policy: https://shop.example.org/privacy

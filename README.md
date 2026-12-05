@@ -56,6 +56,16 @@ template re-issues all its members and revokes their previous certificates.
 Members that request credentials also get `verifier_info.json`, the ETSI
 TS 119 472-2 registrar dataset to send beside the WRPRC.
 
+**Verifiers are services, identified by their SANs.** A spec lists `sans`
+(`dns`, `uri`), which go into the WRPAC beside the contact SANs. A template's
+`match` list (exact names, `dns:*.<domain>`, `uri:<prefix>/*`, or `*`) selects it
+for specs with SANs and no policy of their own: an exact match beats a wildcard,
+a longer pattern beats a shorter one, and a `*` template is the default for every
+verifier nothing else covers. Each spec also gets a `service_identifier`
+(default: its first URI SAN, else `dns:` and its first DNS SAN) in both the
+WRPAC (Subject attribute 0.4.0.19475.99.1) and the WRPRC, so services sharing
+an organisation identifier cannot present each other's WRPRC.
+
 **Clients keep their own keys.** Each spec names a CSR; the deployment certifies
 the public key and never holds the private half, so neither the repository nor
 the deployment stores a client secret. The CSR's self-signature is checked on

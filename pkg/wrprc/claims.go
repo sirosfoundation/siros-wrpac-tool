@@ -127,6 +127,11 @@ type Payload struct {
 	ExpiresAt            int64                 `json:"exp,omitempty"`
 	Status               *Status               `json:"status,omitempty"`
 
+	// ServiceIdentifier binds the WRPRC to the WRPAC of the same service: the
+	// WRPAC carries the same URI in its Subject attribute 0.4.0.19475.99.1.
+	// Not in TS 119 475 yet; the de-facto claim go-trust reads.
+	ServiceIdentifier string `json:"service_identifier,omitempty"`
+
 	// Act is the ETSI TS 119 475 V1.2.1 Table 10 intermediary identification
 	// (GEN-5.2.4-09): the party this certificate authorizes to present on the
 	// relying party's behalf. A separate WRPRC is issued for each intermediary
