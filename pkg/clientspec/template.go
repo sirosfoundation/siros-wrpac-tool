@@ -86,6 +86,14 @@ type Template struct {
 	// part of any certificate.
 	Description string `yaml:"description,omitempty"`
 
+	// Match lists the SANs this template covers: exact names, wildcard
+	// patterns, or "*" for the default template (see sanPattern). A spec
+	// with SANs and no policy of its own takes the template whose pattern
+	// matches its SANs most specifically. A spec naming this template must
+	// have SANs that all match. Without a match list a template is assigned
+	// by name only.
+	Match []string `yaml:"match,omitempty"`
+
 	Entitlements []string          `yaml:"entitlements"`
 	Credentials  []CredentialGrant `yaml:"credentials,omitempty"`
 	Purpose      []LangString      `yaml:"purpose,omitempty"`
@@ -94,8 +102,9 @@ type Template struct {
 	PrivacyPolicy  string       `yaml:"privacy_policy,omitempty"`
 	InfoURI        string       `yaml:"info_uri,omitempty"`
 
-	name string
-	path string
+	name     string
+	path     string
+	patterns []sanPattern
 }
 
 // Name returns the template's name: its filename stem.
@@ -183,17 +192,53 @@ func loadTemplate(path, name string) (*Template, error) {
 	if err := validateDescriptive(owner, t.SrvDescription, t.PrivacyPolicy, t.InfoURI); err != nil {
 		return nil, err
 	}
+	seen := map[string]bool{}
+	for _, raw := range t.Match {
+		if seen[raw] {
+			return nil, fmt.Errorf("clientspec: %s: match %q is listed twice", owner, raw)
+		}
+		seen[raw] = true
+		p, err := parseSANPattern(owner, raw)
+		if err != nil {
+			return nil, err
+		}
+		t.patterns = append(t.patterns, p)
+	}
 	return t, nil
 }
 
-// applyTemplate resolves a spec's template into the spec.
+// matchesOnlyDefault reports whether the template's only pattern is "*".
+func (t *Template) matchesOnlyDefault() bool {
+	return len(t.patterns) == 1 && t.patterns[0].raw == "*"
+}
+
+// applyTemplate resolves a spec's template into the spec: the one it names,
+// or else, for a spec with SANs and no policy of its own, the one its SANs
+// select.
 func (s *Spec) applyTemplate(templates Templates) error {
 	if s.Template == "" {
-		return nil
+		// A spec that states its own policy is reviewed as such and is not
+		// matched against templates.
+		if len(s.Entitlements) > 0 || len(s.Credentials) > 0 || len(s.Purpose) > 0 {
+			return nil
+		}
+		t, err := selectTemplate(s.ID, s.SANs, templates)
+		if err != nil || t == nil {
+			return err
+		}
+		s.Template = t.name
 	}
 	t, ok := templates[s.Template]
 	if !ok {
 		return fmt.Errorf("clientspec: %s: unknown template %q", s.ID, s.Template)
+	}
+	// A template that restricts its SANs cannot be named by a spec outside
+	// them: that would put a verifier in a category its names do not belong to.
+	if ok, name := t.covers(s.SANs); !ok {
+		return fmt.Errorf("clientspec: %s: template %q does not match its SAN %s", s.ID, s.Template, name)
+	}
+	if len(t.patterns) > 0 && !t.matchesOnlyDefault() && s.SANs.Empty() {
+		return fmt.Errorf("clientspec: %s: template %q is restricted by SAN, so the spec must list its sans", s.ID, s.Template)
 	}
 	// The template is the policy. A spec that also set policy fields would
 	// either be ignored or widen the category; both are mistakes to refuse.

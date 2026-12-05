@@ -53,6 +53,11 @@ var PolicyOIDs = []string{
 // therefore be on go-trust v0.20.0 or later.
 var (
 	oidOrganizationIdentifier = asn1.ObjectIdentifier{2, 5, 4, 97}
+
+	// OIDServiceIdentifier is the de-facto WRPAC Subject attribute for the
+	// service identifier (Stefan Santesson's convention, read by go-trust as
+	// rpcert.OIDWRPACServiceIdentifier). TS 119 411-8 V1.1.1 assigns none yet.
+	OIDServiceIdentifier = asn1.ObjectIdentifier{0, 4, 0, 19475, 99, 1}
 )
 
 // SubjectKind distinguishes the two WRPAC subject profiles.
