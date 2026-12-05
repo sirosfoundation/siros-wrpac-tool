@@ -36,6 +36,17 @@ type Request struct {
 	SupportURI string
 	Email      string
 
+	// DNSNames and ServiceURIs are the service's own subjectAltNames: the
+	// names an OpenID4VP x509_san_dns or x509_san_uri client identifier must
+	// match. They go beside the contact SANs above.
+	DNSNames    []string
+	ServiceURIs []string
+
+	// ServiceIdentifier, when set, is the Subject attribute
+	// OIDServiceIdentifier: the URI that binds this certificate to the WRPRC
+	// issued for the same service (the WRPRC's service_identifier claim).
+	ServiceIdentifier string
+
 	Validity time.Duration
 
 	// Key, when set, is certified instead of generating a fresh one. Used when
@@ -142,6 +153,11 @@ func (c *CA) Issue(req Request) (*Issued, error) {
 		}
 	}
 
+	if req.ServiceIdentifier != "" {
+		subject.ExtraNames = append(subject.ExtraNames,
+			pkix.AttributeTypeAndValue{Type: OIDServiceIdentifier, Value: req.ServiceIdentifier})
+	}
+
 	now := time.Now().UTC()
 	tmpl := &x509.Certificate{
 		SerialNumber: serial,
@@ -163,6 +179,14 @@ func (c *CA) Issue(req Request) (*Issued, error) {
 			return nil, fmt.Errorf("wrpac: parse support URI: %w", parseErr)
 		}
 		tmpl.URIs = []*url.URL{u}
+	}
+	tmpl.DNSNames = append(tmpl.DNSNames, req.DNSNames...)
+	for _, raw := range req.ServiceURIs {
+		u, parseErr := url.Parse(raw)
+		if parseErr != nil {
+			return nil, fmt.Errorf("wrpac: parse service URI %q: %w", raw, parseErr)
+		}
+		tmpl.URIs = append(tmpl.URIs, u)
 	}
 	if c.CRLDistributionPoint != "" {
 		tmpl.CRLDistributionPoints = []string{c.CRLDistributionPoint}

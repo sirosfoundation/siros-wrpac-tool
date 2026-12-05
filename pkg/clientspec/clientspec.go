@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -72,6 +73,16 @@ type Spec struct {
 	// the WRPRC names the intermediary in `act` while the identifier (the
 	// sub) stays the FINAL relying party. Empty means a direct presentation.
 	PresentsThrough string `yaml:"presents_through,omitempty" json:"presents_through,omitempty"`
+
+	// SANs are the service's own subjectAltNames (dns, uri), checked against
+	// its OpenID4VP client identifier. They also select a template, see
+	// Template.Match.
+	SANs SANs `yaml:"sans,omitempty" json:"sans,omitempty"`
+	// ServiceIdentifier binds the WRPAC to this spec's WRPRC (WRPAC Subject
+	// attribute 0.4.0.19475.99.1, WRPRC claim service_identifier), so that
+	// services sharing an identifier cannot present each other's WRPRC.
+	// Defaults to the first URI SAN, else "dns:" and the first DNS SAN.
+	ServiceIdentifier string `yaml:"service_identifier,omitempty" json:"service_identifier,omitempty"`
 
 	// Template names a file in the templates directory whose registration
 	// policy this spec takes: its entitlements, credentials and purpose. A
@@ -176,6 +187,11 @@ func (s *Spec) Fingerprint() string {
 		SrvDescription []LangString      `json:"srv_description,omitempty"`
 		PrivacyPolicy  string            `json:"privacy_policy,omitempty"`
 		InfoURI        string            `json:"info_uri,omitempty"`
+		// The service's own names and binding: new SANs or a new service
+		// identifier need a new certificate.
+		SANDNS            []string `json:"san_dns,omitempty"`
+		SANURI            []string `json:"san_uri,omitempty"`
+		ServiceIdentifier string   `json:"service_identifier,omitempty"`
 	}
 
 	ents := append([]string(nil), s.Entitlements...)
@@ -191,7 +207,8 @@ func (s *Spec) Fingerprint() string {
 		Validity: s.Validity, PresentsThrough: s.PresentsThrough,
 		Template: s.Template, Credentials: s.Credentials, Purpose: s.Purpose,
 		SrvDescription: s.SrvDescription, PrivacyPolicy: s.PrivacyPolicy,
-		InfoURI: s.InfoURI,
+		InfoURI: s.InfoURI, SANDNS: s.SANs.DNS, SANURI: s.SANs.URI,
+		ServiceIdentifier: s.ServiceIdentifier,
 	}
 	if s.csr != nil {
 		if der, err := x509.MarshalPKIXPublicKey(s.csr.PublicKey); err == nil {
@@ -266,6 +283,15 @@ func (s *Spec) Validate() error {
 	}
 	if _, err := s.ValidityDuration(); err != nil {
 		return err
+	}
+	if err := s.SANs.validate(s.ID); err != nil {
+		return err
+	}
+	if s.ServiceIdentifier != "" {
+		u, err := url.Parse(s.ServiceIdentifier)
+		if err != nil || u.Scheme == "" {
+			return fmt.Errorf("clientspec: %s: service_identifier %q must be an absolute URI", s.ID, s.ServiceIdentifier)
+		}
 	}
 	if err := validatePolicy(s.ID, s.Entitlements, s.Credentials, s.Purpose); err != nil {
 		return err
@@ -351,6 +377,9 @@ func LoadFile(path string, templates Templates) (*Spec, error) {
 	}
 	if err = spec.applyTemplate(templates); err != nil {
 		return nil, err
+	}
+	if spec.ServiceIdentifier == "" {
+		spec.ServiceIdentifier = spec.SANs.defaultServiceIdentifier()
 	}
 	if err = spec.Validate(); err != nil {
 		return nil, err

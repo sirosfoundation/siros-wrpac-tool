@@ -8,6 +8,14 @@
 
 description: Age verification only (maintainers' note, not in any certificate)
 
+# Which verifiers this template covers, by SAN. A spec with sans and no policy
+# of its own takes the template matching its SANs most specifically: exact
+# ("dns:shop.example.org") beats a wildcard ("dns:*.example.org",
+# "uri:https://x.example/*"), a longer pattern beats a shorter one, and "*"
+# makes a template the default for verifiers nothing else covers.
+match:
+  - "dns:*.shops.example"
+
 entitlements:
   - https://uri.etsi.org/19475/Entitlement/Service_Provider
 
