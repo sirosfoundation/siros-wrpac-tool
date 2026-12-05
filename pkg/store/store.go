@@ -159,6 +159,13 @@ func Open(dir string) (*Store, error) {
 	if reg.Entries == nil {
 		reg.Entries = map[string]*Entry{}
 	}
+	// A deployment kept in git loses its empty directories: a fresh checkout
+	// of one that has issued nothing yet has no issued/.
+	for _, d := range []string{filepath.Join(dir, dirPublic), filepath.Join(dir, dirIssued)} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return nil, fmt.Errorf("store: create %s: %w", d, err)
+		}
+	}
 	return &Store{Dir: dir, Register: reg}, nil
 }
 
