@@ -1,0 +1,13 @@
+name: Example PID Provider
+organization: Example Provider GmbH
+identifier: LEIXG-529900T8BM49AURSDO55
+country: DE
+support_uri: https://pid.example.org/support
+email: support@pid.example.org
+csr: legacy.csr
+entitlements:
+  - https://uri.etsi.org/19475/Entitlement/PID_Provider
+provides:
+  - vct: urn:eudi:pid:1
+  - doctype: eu.europa.ec.eudi.pid.1
+validity: 8760h

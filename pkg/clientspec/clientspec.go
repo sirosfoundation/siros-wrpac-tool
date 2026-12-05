@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -73,8 +74,34 @@ type Spec struct {
 	// sub) stays the FINAL relying party. Empty means a direct presentation.
 	PresentsThrough string `yaml:"presents_through,omitempty" json:"presents_through,omitempty"`
 
-	Entitlements []string      `yaml:"entitlements" json:"entitlements"`
+	// SANs are the service's own subjectAltNames (dns, uri), checked against
+	// its OpenID4VP client identifier. They also select a template, see
+	// Template.Match.
+	SANs SANs `yaml:"sans,omitempty" json:"sans,omitempty"`
+	// ServiceIdentifier binds the WRPAC to this spec's WRPRC (WRPAC Subject
+	// attribute 0.4.0.19475.99.1, WRPRC claim service_identifier), so that
+	// services sharing an identifier cannot present each other's WRPRC.
+	// Defaults to the first URI SAN, else "dns:" and the first DNS SAN.
+	ServiceIdentifier string `yaml:"service_identifier,omitempty" json:"service_identifier,omitempty"`
+
+	// Template names a file in the templates directory whose registration
+	// policy this spec takes: its entitlements, credentials and purpose. A
+	// spec naming a template may not set those itself. See Template.
+	Template string `yaml:"template,omitempty" json:"template,omitempty"`
+
+	Entitlements []string      `yaml:"entitlements,omitempty" json:"entitlements"`
 	Provides     []Attestation `yaml:"provides,omitempty" json:"provides,omitempty"`
+
+	// Credentials are what a service provider may request from wallets
+	// (TS 119 475 Table 9). Usually from a template.
+	Credentials []CredentialGrant `yaml:"credentials,omitempty" json:"credentials,omitempty"`
+	// Purpose is why the party requests them, shown to the wallet user.
+	Purpose []LangString `yaml:"purpose,omitempty" json:"purpose,omitempty"`
+	// SrvDescription describes the service, shown to the wallet user.
+	SrvDescription []LangString `yaml:"srv_description,omitempty" json:"srv_description,omitempty"`
+	// PrivacyPolicy and InfoURI are https URLs about the service.
+	PrivacyPolicy string `yaml:"privacy_policy,omitempty" json:"privacy_policy,omitempty"`
+	InfoURI       string `yaml:"info_uri,omitempty" json:"info_uri,omitempty"`
 
 	// Validity is a Go duration, e.g. "8760h". Defaults to one year.
 	Validity string `yaml:"validity,omitempty" json:"validity,omitempty"`
@@ -87,8 +114,20 @@ type Spec struct {
 
 	// path and csr are resolved at load time and excluded from the fingerprint
 	// input, since where a file sits on disk is not part of what was registered.
-	path string
-	csr  *x509.CertificateRequest
+	path     string
+	csr      *x509.CertificateRequest
+	template *Template
+}
+
+// ResolvedTemplate returns the template the spec took its policy from, or nil.
+func (s *Spec) ResolvedTemplate() *Template { return s.template }
+
+// TemplateFingerprint returns the fingerprint of the spec's template, or "".
+func (s *Spec) TemplateFingerprint() string {
+	if s.template == nil {
+		return ""
+	}
+	return s.template.Fingerprint()
 }
 
 // Path returns the file this spec was read from.
@@ -138,6 +177,21 @@ func (s *Spec) Fingerprint() string {
 		// next apply re-issues and revokes every unchanged direct client.
 		PresentsThrough string `json:"presents_through,omitempty"`
 		PublicKey       string `json:"public_key"`
+		// The requesting side, as resolved from the template: editing a
+		// template changes the fingerprint of every member, which is what
+		// re-issues them. omitempty keeps a spec without these fields on
+		// its earlier fingerprint, for the same reason as above.
+		Template       string            `json:"template,omitempty"`
+		Credentials    []CredentialGrant `json:"credentials,omitempty"`
+		Purpose        []LangString      `json:"purpose,omitempty"`
+		SrvDescription []LangString      `json:"srv_description,omitempty"`
+		PrivacyPolicy  string            `json:"privacy_policy,omitempty"`
+		InfoURI        string            `json:"info_uri,omitempty"`
+		// The service's own names and binding: new SANs or a new service
+		// identifier need a new certificate.
+		SANDNS            []string `json:"san_dns,omitempty"`
+		SANURI            []string `json:"san_uri,omitempty"`
+		ServiceIdentifier string   `json:"service_identifier,omitempty"`
 	}
 
 	ents := append([]string(nil), s.Entitlements...)
@@ -151,6 +205,10 @@ func (s *Spec) Fingerprint() string {
 		SubjectKind: s.subjectKind(), Assurance: s.assurance(),
 		Entitlements: ents, Provides: s.Provides,
 		Validity: s.Validity, PresentsThrough: s.PresentsThrough,
+		Template: s.Template, Credentials: s.Credentials, Purpose: s.Purpose,
+		SrvDescription: s.SrvDescription, PrivacyPolicy: s.PrivacyPolicy,
+		InfoURI: s.InfoURI, SANDNS: s.SANs.DNS, SANURI: s.SANs.URI,
+		ServiceIdentifier: s.ServiceIdentifier,
 	}
 	if s.csr != nil {
 		if der, err := x509.MarshalPKIXPublicKey(s.csr.PublicKey); err == nil {
@@ -226,14 +284,49 @@ func (s *Spec) Validate() error {
 	if _, err := s.ValidityDuration(); err != nil {
 		return err
 	}
+	if err := s.SANs.validate(s.ID); err != nil {
+		return err
+	}
+	if s.ServiceIdentifier != "" {
+		u, err := url.Parse(s.ServiceIdentifier)
+		if err != nil || u.Scheme == "" {
+			return fmt.Errorf("clientspec: %s: service_identifier %q must be an absolute URI", s.ID, s.ServiceIdentifier)
+		}
+	}
+	if err := validatePolicy(s.ID, s.Entitlements, s.Credentials, s.Purpose); err != nil {
+		return err
+	}
+	if err := validateDescriptive(s.ID, s.SrvDescription, s.PrivacyPolicy, s.InfoURI); err != nil {
+		return err
+	}
+	// A party that requests credentials must say what its service is, why it
+	// asks, and where its privacy policy is: the wallet shows all three, and
+	// verifiers refuse a registration certificate without them.
+	if len(s.Credentials) > 0 {
+		switch {
+		case len(s.Purpose) == 0:
+			return fmt.Errorf("clientspec: %s: purpose is required with credentials", s.ID)
+		case len(s.SrvDescription) == 0:
+			return fmt.Errorf("clientspec: %s: srv_description is required with credentials", s.ID)
+		case s.PrivacyPolicy == "":
+			return fmt.Errorf("clientspec: %s: privacy_policy is required with credentials", s.ID)
+		}
+		// The registrar dataset names the identifier's type (TS 119 475
+		// B.2.5), which only the mapped semantic identifier prefixes have.
+		if _, ok := s.IdentifierType(); !ok {
+			return fmt.Errorf("clientspec: %s: identifier %q has no TS 119 475 identifier type mapping (legal: EOR, LEI, NTR, VAT, EXC; natural: TIN)", s.ID, s.Identifier)
+		}
+	}
 	if s.CSR == "" {
 		return fmt.Errorf("clientspec: %s: csr is required", s.ID)
 	}
 	return nil
 }
 
-// Load reads every *.yaml and *.yml file in dir as a client spec.
-func Load(dir string) ([]*Spec, error) {
+// Load reads every *.yaml and *.yml file in dir as a client spec, resolving
+// the templates the specs name from templates (which may be nil when no spec
+// names one).
+func Load(dir string, templates Templates) ([]*Spec, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf("clientspec: read %s: %w", dir, err)
@@ -249,7 +342,7 @@ func Load(dir string) ([]*Spec, error) {
 		if ext != ".yaml" && ext != ".yml" {
 			continue
 		}
-		spec, err := LoadFile(filepath.Join(dir, e.Name()))
+		spec, err := LoadFile(filepath.Join(dir, e.Name()), templates)
 		if err != nil {
 			return nil, err
 		}
@@ -265,8 +358,8 @@ func Load(dir string) ([]*Spec, error) {
 	return specs, nil
 }
 
-// LoadFile reads a single client spec and its CSR.
-func LoadFile(path string) (*Spec, error) {
+// LoadFile reads a single client spec and its CSR, resolving its template.
+func LoadFile(path string, templates Templates) (*Spec, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("clientspec: read %s: %w", path, err)
@@ -281,6 +374,12 @@ func LoadFile(path string) (*Spec, error) {
 	if spec.ID == "" {
 		base := filepath.Base(path)
 		spec.ID = strings.TrimSuffix(base, filepath.Ext(base))
+	}
+	if err = spec.applyTemplate(templates); err != nil {
+		return nil, err
+	}
+	if spec.ServiceIdentifier == "" {
+		spec.ServiceIdentifier = spec.SANs.defaultServiceIdentifier()
 	}
 	if err = spec.Validate(); err != nil {
 		return nil, err

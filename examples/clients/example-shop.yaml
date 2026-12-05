@@ -1,0 +1,22 @@
+# A verifier in the age-check category. Its policy comes from
+# templates/age-check.yaml; this file only says who it is.
+name: Example Shop
+organization: Example Shop AB
+
+# The identifier's initial characters must map to a TS 119 475 identifier
+# type (legal: EOR, LEI, NTR, VAT, EXC; natural: TIN), since the registrar
+# dataset names it.
+identifier: LEISE-529900EXAMPLESHOP01
+country: SE
+support_uri: https://shop.example.org/support
+
+csr: example-shop.csr
+
+# The service's own names, checked against its x509_san_dns client identifier.
+# They select the template (templates/age-check.yaml matches dns:*.shops.example);
+# naming it with `template: age-check` works too, as long as it matches.
+sans:
+  dns: [corner.shops.example]
+
+# Overrides the template's default.
+privacy_policy: https://shop.example.org/privacy

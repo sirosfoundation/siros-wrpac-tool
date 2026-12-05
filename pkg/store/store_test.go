@@ -117,6 +117,26 @@ func TestWriteAndReadCertRoundTrip(t *testing.T) {
 	}
 }
 
+// A deployment kept in git loses its empty issued/ directory; the first
+// issuance from a fresh checkout must still be able to write there.
+func TestOpenRecreatesDirectoriesGitDropped(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := Create(dir, "https://r.test"); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if err := os.Remove(filepath.Join(dir, "issued")); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	cert, _ := testCertAndKey(t)
+	if err := WriteCert(s.IssuedPath("01"), cert); err != nil {
+		t.Fatalf("first issuance after a fresh checkout: %v", err)
+	}
+}
+
 // Private keys must never be group- or world-readable, whatever the umask.
 func TestWriteKeyIsOwnerOnly(t *testing.T) {
 	dir := t.TempDir()
