@@ -86,6 +86,9 @@ func TestApplyMintsTheTemplatePolicy(t *testing.T) {
 	if len(path) != 2 || path[0] != "eu.europa.ec.eudi.pid.1" || path[1] != "age_over_18" {
 		t.Errorf("claim path: %v", path)
 	}
+	if claims["intended_use_id"] != "acme" {
+		t.Errorf("WRPRC intended_use_id = %v, want the registered intended use", claims["intended_use_id"])
+	}
 	if claims["privacy_policy"] != "https://r.test/privacy" || claims["purpose"] == nil || claims["srv_description"] == nil {
 		t.Errorf("descriptive claims missing: %v", claims)
 	}
@@ -187,5 +190,8 @@ func TestApplyWithoutCredentialsWritesNoDataset(t *testing.T) {
 	}
 	if _, ok := decodeWRPRCClaims(t)["credentials"]; ok {
 		t.Error("a provider without credentials got a credentials claim")
+	}
+	if _, ok := decodeWRPRCClaims(t)["intended_use_id"]; ok {
+		t.Error("a provider without credentials got an intended_use_id claim")
 	}
 }
