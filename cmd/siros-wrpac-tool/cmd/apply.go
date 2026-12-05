@@ -320,6 +320,7 @@ func mintWRPRCForSpec(s *store.Store, e *store.Entry, spec *clientspec.Spec) (st
 		Sub:                  spec.Identifier,
 		Act:                  act,
 		ServiceIdentifier:    spec.ServiceIdentifier,
+		IntendedUseID:        intendedUseID(spec),
 		SubLegalName:         spec.Organization,
 		SubGivenName:         spec.GivenName,
 		SubFamilyName:        spec.Surname,

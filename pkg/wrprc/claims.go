@@ -132,6 +132,12 @@ type Payload struct {
 	// Not in TS 119 475 yet; the de-facto claim go-trust reads.
 	ServiceIdentifier string `json:"service_identifier,omitempty"`
 
+	// IntendedUseID is the registrar's identifier of the registered intended
+	// use this certificate describes (TS 119 475 V1.2.1 Table 9). A WRPRC for
+	// a service provider carries it whenever the register provides one
+	// (GEN-5.2.4-06); it matches the registrar dataset's intendedUseIdentifier.
+	IntendedUseID string `json:"intended_use_id,omitempty"`
+
 	// Act is the ETSI TS 119 475 V1.2.1 Table 10 intermediary identification
 	// (GEN-5.2.4-09): the party this certificate authorizes to present on the
 	// relying party's behalf. A separate WRPRC is issued for each intermediary

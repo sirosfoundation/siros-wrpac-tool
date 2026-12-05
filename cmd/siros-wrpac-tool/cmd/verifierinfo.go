@@ -53,7 +53,6 @@ func datasetLangStrings(in []clientspec.LangString) []map[string]string {
 // registrar_dataset verifier_info element (RO-06..11): the registered
 // identifier, the service description, the registry, the intended use, the
 // purpose and the privacy policy. A verifier serves it as is beside the WRPRC.
-// The intended use is the client id: in this registrar a client has one.
 func registrarDataset(baseURL string, spec *clientspec.Spec) (map[string]any, error) {
 	idType, ok := spec.IdentifierType()
 	if !ok {
@@ -63,10 +62,22 @@ func registrarDataset(baseURL string, spec *clientspec.Spec) (map[string]any, er
 		"identifier":            []map[string]string{{"type": idType, "identifier": spec.Identifier}},
 		"srvDescription":        datasetLangStrings(spec.SrvDescription),
 		"registryURI":           baseURL + "/" + registerFile,
-		"intendedUseIdentifier": spec.ID,
+		"intendedUseIdentifier": intendedUseID(spec),
 		"purpose":               datasetLangStrings(spec.Purpose),
 		"policyURI":             spec.PrivacyPolicy,
 	}, nil
+}
+
+// intendedUseID is the register's identifier of a client's intended use: the
+// client id, since in this registrar a client has exactly one. Only a party
+// that requests credentials has an intended use. The WRPRC (TS 119 475
+// intended_use_id) and the registrar dataset (intendedUseIdentifier) both
+// take it from here, so the two cannot drift apart.
+func intendedUseID(spec *clientspec.Spec) string {
+	if len(spec.Credentials) == 0 {
+		return ""
+	}
+	return spec.ID
 }
 
 func writeRegistrarDataset(path, baseURL string, spec *clientspec.Spec) error {
