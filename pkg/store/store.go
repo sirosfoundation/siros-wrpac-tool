@@ -49,6 +49,10 @@ type Entry struct {
 	Name       string `json:"name"`
 	// Entitlements are the WRPRC entitlement URIs granted at registration.
 	Entitlements []string `json:"entitlements,omitempty"`
+	// Template is the registration template the entry was issued from, and
+	// TemplateFingerprint that template's fingerprint at issuance.
+	Template            string `json:"template,omitempty"`
+	TemplateFingerprint string `json:"template_fingerprint,omitempty"`
 	// StatusIndex is this WRP's slot in the registration-certificate status list.
 	// Allocated once and never reused: reusing a slot would silently transfer a
 	// previous holder's revocation to a new certificate.

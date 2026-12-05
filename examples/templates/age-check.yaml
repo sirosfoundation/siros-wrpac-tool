@@ -1,0 +1,35 @@
+# A registration template: the policy for a category of verifiers. A client
+# spec takes it with `template: age-check` (the filename stem) and may not set
+# entitlements, credentials or purpose itself. Each member still gets its own
+# WRPRC, minted from this policy with the member's own identifier.
+#
+# Editing this file re-issues every member and revokes their previous
+# certificates; `apply --dry-run` lists them as "template age-check changed".
+
+description: Age verification only (maintainers' note, not in any certificate)
+
+entitlements:
+  - https://uri.etsi.org/19475/Entitlement/Service_Provider
+
+# What members may request (TS 119 475 Table 9). One entry per credential
+# type, with exactly one of vct or doctype, and every claim listed as a DCQL
+# claim path. An mdoc path is [namespace, element].
+credentials:
+  - doctype: eu.europa.ec.eudi.pid.1
+    claims:
+      - [eu.europa.ec.eudi.pid.1, age_over_18]
+  - vct: urn:eudi:pid:1
+    claims:
+      - [age_equal_or_over, "18"]
+
+# Why, shown to the wallet user. Required with credentials.
+purpose:
+  - lang: en
+    value: Check that the customer is an adult
+
+# Defaults a member's spec may override. srv_description and privacy_policy
+# are required with credentials, here or in the spec.
+srv_description:
+  - lang: en
+    value: Age check at the point of sale
+privacy_policy: https://registrar.example.org/age-check/privacy

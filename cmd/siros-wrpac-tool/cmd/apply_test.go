@@ -32,6 +32,7 @@ func newSpecRepo(t *testing.T, body string) string {
 		t.Fatal(err)
 	}
 	applyOpts.from = dir
+	applyOpts.templates = ""
 	applyOpts.out = filepath.Join(t.TempDir(), "issued")
 	applyOpts.dryRun = false
 	applyOpts.prune = false
