@@ -131,7 +131,10 @@ func buildPlan(s *store.Store, specs []*clientspec.Spec) []action {
 			plan = append(plan, action{kind: "issue", id: spec.ID, reason: "re-registering a revoked client", spec: spec})
 		case entry.SpecFingerprint != spec.Fingerprint():
 			reason := "spec changed"
-			if t := spec.ResolvedTemplate(); t != nil && entry.TemplateFingerprint != spec.TemplateFingerprint() {
+			switch t := spec.ResolvedTemplate(); {
+			case entry.Template != spec.Template:
+				reason = fmt.Sprintf("template %q -> %q", entry.Template, spec.Template)
+			case t != nil && entry.TemplateFingerprint != spec.TemplateFingerprint():
 				reason = "template " + t.Name() + " changed"
 			}
 			plan = append(plan, action{kind: "reissue", id: spec.ID, reason: reason, spec: spec, entry: entry})
@@ -202,7 +205,11 @@ func applyIssue(s *store.Store, ca *wrpac.CA, a action) error {
 		Identifier:   spec.Identifier,
 		SupportURI:   spec.SupportURI,
 		Email:        spec.Email,
-		Validity:     validity,
+		DNSNames:     spec.SANs.DNS,
+		ServiceURIs:  spec.SANs.URI,
+		// The service identifier binds this WRPAC to the WRPRC minted below.
+		ServiceIdentifier: spec.ServiceIdentifier,
+		Validity:          validity,
 	})
 	if err != nil {
 		return fmt.Errorf("apply: %s: %w", spec.ID, err)
@@ -312,6 +319,7 @@ func mintWRPRCForSpec(s *store.Store, e *store.Entry, spec *clientspec.Spec) (st
 		Name:                 spec.Name,
 		Sub:                  spec.Identifier,
 		Act:                  act,
+		ServiceIdentifier:    spec.ServiceIdentifier,
 		SubLegalName:         spec.Organization,
 		SubGivenName:         spec.GivenName,
 		SubFamilyName:        spec.Surname,
