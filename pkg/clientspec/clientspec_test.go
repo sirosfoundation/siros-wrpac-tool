@@ -57,7 +57,7 @@ func TestLoadFileDefaultsIDToFilename(t *testing.T) {
 	writeCSR(t, dir, "example")
 	path := writeSpec(t, dir, "example", validSpec)
 
-	spec, err := LoadFile(path)
+	spec, err := LoadFile(path, nil)
 	if err != nil {
 		t.Fatalf("LoadFile: %v", err)
 	}
@@ -75,7 +75,7 @@ func TestLoadFileRejectsUnknownFields(t *testing.T) {
 	dir := t.TempDir()
 	writeCSR(t, dir, "example")
 	path := writeSpec(t, dir, "example", validSpec+"entitlments:\n  - typo\n")
-	if _, err := LoadFile(path); err == nil {
+	if _, err := LoadFile(path, nil); err == nil {
 		t.Fatal("expected an unknown field to be rejected")
 	}
 }
@@ -85,7 +85,7 @@ func TestLoadRejectsDuplicateIDs(t *testing.T) {
 	writeCSR(t, dir, "example")
 	writeSpec(t, dir, "a", validSpec+"id: same\n")
 	writeSpec(t, dir, "b", validSpec+"id: same\n")
-	if _, err := Load(dir); err == nil {
+	if _, err := Load(dir, nil); err == nil {
 		t.Fatal("expected duplicate ids to be rejected")
 	}
 }
@@ -105,7 +105,7 @@ func TestLoadFileRejectsTamperedCSR(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := writeSpec(t, dir, "example", validSpec)
-	if _, err := LoadFile(path); err == nil {
+	if _, err := LoadFile(path, nil); err == nil {
 		t.Fatal("expected a CSR failing its own signature check to be rejected")
 	}
 }
@@ -139,14 +139,14 @@ func TestFingerprintTracksThePublicKey(t *testing.T) {
 	writeCSR(t, dir, "example")
 	path := writeSpec(t, dir, "example", validSpec)
 
-	first, err := LoadFile(path)
+	first, err := LoadFile(path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	before := first.Fingerprint()
 
 	writeCSR(t, dir, "example") // client rotates its key
-	second, err := LoadFile(path)
+	second, err := LoadFile(path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,5 +182,20 @@ func TestValidityDefaultsToOneYear(t *testing.T) {
 	bad := Spec{ID: "x", Validity: "nonsense"}
 	if _, err := bad.ValidityDuration(); err == nil {
 		t.Error("expected an unparseable validity to be rejected")
+	}
+}
+
+func TestFingerprintCoversPresentsThrough(t *testing.T) {
+	// The material field's omitempty is load-bearing: a direct spec (no
+	// intermediary) serializes exactly as it did before the field existed,
+	// so the first apply after the upgrade does not re-issue and revoke
+	// every unchanged direct client. A SET intermediary does enter the
+	// fingerprint - changing it re-issues.
+	spec := Spec{Name: "Example RP", Identifier: "LEIXG-1", Country: "SE", Entitlements: []string{"urn:eudi:pid:1"}}
+	direct := spec.Fingerprint()
+	spec.PresentsThrough = "LEIXG-INTERMEDIARY-01"
+	intermediated := spec.Fingerprint()
+	if direct == intermediated {
+		t.Fatal("presenting through an intermediary must change the fingerprint")
 	}
 }

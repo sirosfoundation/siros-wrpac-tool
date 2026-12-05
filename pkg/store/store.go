@@ -49,6 +49,10 @@ type Entry struct {
 	Name       string `json:"name"`
 	// Entitlements are the WRPRC entitlement URIs granted at registration.
 	Entitlements []string `json:"entitlements,omitempty"`
+	// Template is the registration template the entry was issued from, and
+	// TemplateFingerprint that template's fingerprint at issuance.
+	Template            string `json:"template,omitempty"`
+	TemplateFingerprint string `json:"template_fingerprint,omitempty"`
 	// StatusIndex is this WRP's slot in the registration-certificate status list.
 	// Allocated once and never reused: reusing a slot would silently transfer a
 	// previous holder's revocation to a new certificate.
@@ -158,6 +162,13 @@ func Open(dir string) (*Store, error) {
 	}
 	if reg.Entries == nil {
 		reg.Entries = map[string]*Entry{}
+	}
+	// A deployment kept in git loses its empty directories: a fresh checkout
+	// of one that has issued nothing yet has no issued/.
+	for _, d := range []string{filepath.Join(dir, dirPublic), filepath.Join(dir, dirIssued)} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return nil, fmt.Errorf("store: create %s: %w", d, err)
+		}
 	}
 	return &Store{Dir: dir, Register: reg}, nil
 }

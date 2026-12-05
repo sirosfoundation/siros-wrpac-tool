@@ -17,10 +17,11 @@ import (
 )
 
 var applyOpts struct {
-	from   string
-	out    string
-	dryRun bool
-	prune  bool
+	from      string
+	templates string
+	out       string
+	dryRun    bool
+	prune     bool
 }
 
 var applyCmd = &cobra.Command{
@@ -59,7 +60,11 @@ func runApply(_ *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	specs, err := clientspec.Load(applyOpts.from)
+	templates, err := clientspec.LoadTemplates(templatesDir())
+	if err != nil {
+		return err
+	}
+	specs, err := clientspec.Load(applyOpts.from, templates)
 	if err != nil {
 		return err
 	}
@@ -125,7 +130,14 @@ func buildPlan(s *store.Store, specs []*clientspec.Spec) []action {
 		case entry.Revoked:
 			plan = append(plan, action{kind: "issue", id: spec.ID, reason: "re-registering a revoked client", spec: spec})
 		case entry.SpecFingerprint != spec.Fingerprint():
-			plan = append(plan, action{kind: "reissue", id: spec.ID, reason: "spec changed", spec: spec, entry: entry})
+			reason := "spec changed"
+			switch t := spec.ResolvedTemplate(); {
+			case entry.Template != spec.Template:
+				reason = fmt.Sprintf("template %q -> %q", entry.Template, spec.Template)
+			case t != nil && entry.TemplateFingerprint != spec.TemplateFingerprint():
+				reason = "template " + t.Name() + " changed"
+			}
+			plan = append(plan, action{kind: "reissue", id: spec.ID, reason: reason, spec: spec, entry: entry})
 		default:
 			plan = append(plan, action{kind: "unchanged", id: spec.ID, reason: "up to date", spec: spec, entry: entry})
 		}
@@ -193,7 +205,11 @@ func applyIssue(s *store.Store, ca *wrpac.CA, a action) error {
 		Identifier:   spec.Identifier,
 		SupportURI:   spec.SupportURI,
 		Email:        spec.Email,
-		Validity:     validity,
+		DNSNames:     spec.SANs.DNS,
+		ServiceURIs:  spec.SANs.URI,
+		// The service identifier binds this WRPAC to the WRPRC minted below.
+		ServiceIdentifier: spec.ServiceIdentifier,
+		Validity:          validity,
 	})
 	if err != nil {
 		return fmt.Errorf("apply: %s: %w", spec.ID, err)
@@ -207,10 +223,12 @@ func applyIssue(s *store.Store, ca *wrpac.CA, a action) error {
 		Identifier:      spec.Identifier,
 		Name:            spec.Name,
 		Entitlements:    spec.Entitlements,
+		Template:        spec.Template,
 		StatusIndex:     s.AllocateStatusIndex(),
 		IssuedAt:        issued.Certificate.NotBefore,
 		NotAfter:        issued.Certificate.NotAfter,
 	}
+	entry.TemplateFingerprint = spec.TemplateFingerprint()
 	s.Register.Entries[serial] = entry
 
 	if err = store.WriteCert(s.IssuedPath(serial), issued.Certificate); err != nil {
@@ -238,6 +256,13 @@ func applyIssue(s *store.Store, ca *wrpac.CA, a action) error {
 	}
 	if err := os.WriteFile(filepath.Join(outDir, "wrprc.jwt"), []byte(token+"\n"), 0o644); err != nil {
 		return fmt.Errorf("apply: write WRPRC: %w", err)
+	}
+	// A party that requests credentials also gets the registrar dataset its
+	// requests carry beside the WRPRC (ETSI TS 119 472-2 verifier_info).
+	if len(spec.Credentials) > 0 {
+		if err := writeRegistrarDataset(filepath.Join(outDir, verifierInfoFile), s.Register.BaseURL, spec); err != nil {
+			return err
+		}
 	}
 
 	// Supersede and revoke what this replaces: leaving the old certificate valid
@@ -280,10 +305,21 @@ func mintWRPRCForSpec(s *store.Store, e *store.Entry, spec *clientspec.Spec) (st
 		}
 	}
 
+	var srv [][]wrprc.MultiLangString
+	if len(spec.SrvDescription) > 0 {
+		srv = [][]wrprc.MultiLangString{langStrings(spec.SrvDescription)}
+	}
+
 	signer := &wrprc.Signer{Chain: []*x509.Certificate{regCert, caCert}, Key: resolved.Signer}
+	var act *wrprc.Act
+	if spec.PresentsThrough != "" {
+		act = &wrprc.Act{Sub: spec.PresentsThrough}
+	}
 	return signer.Mint(wrprc.Payload{
 		Name:                 spec.Name,
 		Sub:                  spec.Identifier,
+		Act:                  act,
+		ServiceIdentifier:    spec.ServiceIdentifier,
 		SubLegalName:         spec.Organization,
 		SubGivenName:         spec.GivenName,
 		SubFamilyName:        spec.Surname,
@@ -291,6 +327,11 @@ func mintWRPRCForSpec(s *store.Store, e *store.Entry, spec *clientspec.Spec) (st
 		RegistryURI:          s.Register.BaseURL + "/" + registerFile,
 		Entitlements:         spec.Entitlements,
 		ProvidesAttestations: provides,
+		Credentials:          credentialQueries(spec.Credentials),
+		Purpose:              langStrings(spec.Purpose),
+		SrvDescription:       srv,
+		PrivacyPolicy:        spec.PrivacyPolicy,
+		InfoURI:              spec.InfoURI,
 		SupportURI:           spec.SupportURI,
 		CertificatePolicy:    s.Register.BaseURL + "/certificate-policy",
 		Status: &wrprc.Status{StatusList: wrprc.StatusList{
@@ -298,6 +339,15 @@ func mintWRPRCForSpec(s *store.Store, e *store.Entry, spec *clientspec.Spec) (st
 			URI: s.Register.BaseURL + "/" + statusListFile,
 		}},
 	})
+}
+
+// templatesDir is --templates, or else a templates directory beside the spec
+// directory (the registry repository layout: clients/ and templates/).
+func templatesDir() string {
+	if applyOpts.templates != "" {
+		return applyOpts.templates
+	}
+	return filepath.Join(filepath.Dir(filepath.Clean(applyOpts.from)), "templates")
 }
 
 // revokeEntry marks an entry revoked. spec may be nil when superseding.
@@ -320,6 +370,7 @@ func init() {
 	addDirFlag(applyCmd)
 	f := applyCmd.Flags()
 	f.StringVar(&applyOpts.from, "from", "clients", "directory of client spec YAML files")
+	f.StringVar(&applyOpts.templates, "templates", "", "directory of registration templates (default: templates/ beside --from)")
 	f.StringVar(&applyOpts.out, "out", "", "directory for issued material (default: beside each spec)")
 	f.BoolVar(&applyOpts.dryRun, "dry-run", false, "print the plan and change nothing")
 	f.BoolVar(&applyOpts.prune, "prune", false, "revoke clients whose spec file was removed")
