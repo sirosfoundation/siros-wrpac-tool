@@ -58,7 +58,7 @@ func NewCA(opts CAOptions) (*CA, error) {
 
 	key := opts.Key
 	if key == nil {
-		generated, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		generated, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 		if err != nil {
 			return nil, fmt.Errorf("wrpac: generate CA key: %w", err)
 		}
