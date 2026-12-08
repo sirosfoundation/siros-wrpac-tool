@@ -123,7 +123,10 @@ func signECDSA(key crypto.Signer, digest []byte, hash crypto.Hash) ([]byte, erro
 	if _, err := asn1.Unmarshal(der, &parsed); err != nil {
 		return nil, fmt.Errorf("jws: decode signature: %w", err)
 	}
-	pub := key.Public().(*ecdsa.PublicKey)
+	pub, ok := key.Public().(*ecdsa.PublicKey)
+	if !ok {
+		return nil, fmt.Errorf("jws: an ECDSA key is required, got %T", key.Public())
+	}
 	size := (pub.Curve.Params().BitSize + 7) / 8
 	out := make([]byte, 2*size)
 	parsed.R.FillBytes(out[:size])
