@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
@@ -17,7 +18,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/beevik/etree"
 	"github.com/moov-io/signedxml"
+	dsig "github.com/russellhaering/goxmldsig"
 	"github.com/sirosfoundation/g119612/pkg/etsi119612"
 )
 
@@ -144,8 +147,8 @@ func TestMarshalRoundTrips(t *testing.T) {
 	}
 	// Namespace bindings are not in the generated type; without them a consumer
 	// cannot resolve the element names it is looking for.
-	if !strings.Contains(string(data), `xmlns:tsl="`+nsTSL+`"`) {
-		t.Error("output does not bind the tsl namespace")
+	if !strings.Contains(string(data), `<TrustServiceStatusList xmlns="`+nsTSL+`"`) {
+		t.Error("output does not bind the TSL namespace as the default namespace on the root")
 	}
 
 	var back struct {
@@ -486,5 +489,53 @@ func TestChildElementsAreInTheTSLNamespace(t *testing.T) {
 	}
 	if !strings.Contains(string(data), `xmlns="`+nsTSL+`"`) {
 		t.Error("no default namespace: every unprefixed child element would be in no namespace")
+	}
+}
+
+// TestReferenceDigestMatchesAnIndependentCanonicalizer guards the reference
+// digest. TestSignedListValidates uses the canonicalizer that produced the
+// digest, so a canonicalization bug there verifies against itself. This test
+// recomputes the digest with goxmldsig, which shares no code with it.
+func TestReferenceDigestMatchesAnIndependentCanonicalizer(t *testing.T) {
+	list, err := Build(testEntities(t), testOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, key := testCert(t, "Test Registrar Signing", true)
+	signer, err := NewSigner(key, []*x509.Certificate{cert})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := Marshal(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := signer.Sign(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	doc := etree.NewDocument()
+	if err := doc.ReadFromBytes(signed); err != nil {
+		t.Fatal(err)
+	}
+	root := doc.Root()
+	sig := root.FindElement("./ds:Signature")
+	if sig == nil {
+		t.Fatal("signed list has no ds:Signature")
+	}
+	published := sig.FindElement("./SignedInfo/Reference/DigestValue")
+	if published == nil {
+		t.Fatal("signature has no reference digest")
+	}
+	root.RemoveChild(sig)
+
+	canon, err := dsig.MakeC14N10ExclusiveCanonicalizerWithPrefixList("").Canonicalize(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(canon)
+	if got := base64.StdEncoding.EncodeToString(sum[:]); got != published.Text() {
+		t.Errorf("reference digest = %s, an independent canonicalizer computes %s", published.Text(), got)
 	}
 }
