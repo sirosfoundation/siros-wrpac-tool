@@ -191,3 +191,59 @@ func (b badSigner) Public() crypto.PublicKey { return struct{}{} }
 func (b badSigner) Sign(rnd io.Reader, digest []byte, opts crypto.SignerOpts) ([]byte, error) {
 	return b.inner.Sign(rnd, digest, opts)
 }
+
+// The alg, the hash and the signature size follow the key's curve, for both
+// Sign and SignJAdES.
+func TestAlgorithmFollowsTheCurve(t *testing.T) {
+	for _, tc := range []struct {
+		curve elliptic.Curve
+		alg   string
+		hash  crypto.Hash
+		size  int
+	}{
+		{elliptic.P256(), "ES256", crypto.SHA256, 32},
+		{elliptic.P384(), "ES384", crypto.SHA384, 48},
+		{elliptic.P521(), "ES512", crypto.SHA512, 66},
+	} {
+		t.Run(tc.alg, func(t *testing.T) {
+			key, err := ecdsa.GenerateKey(tc.curve, rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now(), NotAfter: time.Now().Add(time.Hour)}
+			der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cert, _ := x509.ParseCertificate(der)
+			plain, err := Sign("test+jwt", map[string]string{"a": "b"}, key, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			jades, err := SignJAdES([]byte(`{"a":"b"}`), key, []*x509.Certificate{cert})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, token := range []string{plain, jades} {
+				parts := strings.Split(token, ".")
+				if got := decodeSegment(t, parts[0])["alg"]; got != tc.alg {
+					t.Errorf("alg = %v, want %s", got, tc.alg)
+				}
+				sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(sig) != 2*tc.size {
+					t.Fatalf("signature is %d bytes, want %d", len(sig), 2*tc.size)
+				}
+				h := tc.hash.New()
+				h.Write([]byte(parts[0] + "." + parts[1]))
+				r := new(big.Int).SetBytes(sig[:tc.size])
+				s := new(big.Int).SetBytes(sig[tc.size:])
+				if !ecdsa.Verify(&key.PublicKey, h.Sum(nil), r, s) {
+					t.Error("signature does not verify with the curve's hash")
+				}
+			}
+		})
+	}
+}

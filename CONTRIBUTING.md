@@ -35,9 +35,10 @@ from, as the existing ones do. Two rules earned their tests the hard way:
 - **EN 319 412-2 and EN 319 412-3 are disjoint profiles.** A legal person's
   identifier goes in `organizationIdentifier` (2.5.4.97); a natural person's
   goes in `serialNumber` (2.5.4.5). Never both, never the other one.
-- **JWS ES256 signatures are raw `r||s`.** `crypto/ecdsa` returns ASN.1 DER, and
+- **JWS ECDSA signatures are raw `r||s`.** `crypto/ecdsa` returns ASN.1 DER, and
   signing with those bytes produces a token every verifier rejects while looking
-  like a key problem.
+  like a key problem. The alg and hash follow the key's curve (P-256 ES256,
+  P-384 ES384, P-521 ES512); `pkg/jws` picks them, so never set `alg` by hand.
 
 ## Scope
 
