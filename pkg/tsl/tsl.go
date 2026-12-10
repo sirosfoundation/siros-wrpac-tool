@@ -245,13 +245,16 @@ type pkix1AlgorithmIdentifier struct {
 // carries the element names but not the bindings a consumer needs to resolve
 // them.
 type tslEnvelope struct {
-	XMLName xml.Name `xml:"tsl:TrustServiceStatusList"`
-	// The default namespace matters as much as the prefix binding: every child
-	// element the generated types emit is unprefixed, so without an xmlns here
-	// they would land in no namespace at all and a TS 119 612 consumer looking
-	// for them in the 02231 namespace would find an empty list.
+	// The root is unprefixed, like every child the generated types emit, so one
+	// default namespace covers the whole document. A root in a tsl: prefix with
+	// the same URI also bound as the default namespace made the moov-io
+	// exclusive canonicalizer drop the default binding from the first child,
+	// which gave a reference digest no other implementation reproduces.
+	XMLName xml.Name `xml:"TrustServiceStatusList"`
+	// Without this xmlns the child elements would land in no namespace at all
+	// and a TS 119 612 consumer looking for them in the 02231 namespace would
+	// find an empty list.
 	NsDefault string `xml:"xmlns,attr"`
-	NsTSL     string `xml:"xmlns:tsl,attr"`
 	NsDS      string `xml:"xmlns:ds,attr"`
 	*etsi119612.TrustStatusListType
 }
@@ -263,7 +266,6 @@ func Marshal(list *etsi119612.TrustStatusListType) ([]byte, error) {
 	}
 	body, err := xml.MarshalIndent(&tslEnvelope{
 		NsDefault:           nsTSL,
-		NsTSL:               nsTSL,
 		NsDS:                nsDS,
 		TrustStatusListType: list,
 	}, "", "  ")
